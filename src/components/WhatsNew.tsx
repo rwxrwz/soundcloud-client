@@ -92,7 +92,7 @@ export function WhatsNew({ items, version }: { items: NewsItem[]; version: strin
 
   return (
     <div className={`wc-layer ${leaving ? 'leaving' : ''}`} style={hidden ? { display: 'none' } : undefined}>
-      <div className="wc-sheet nw-sheet">
+      <div className="wc-sheet nw-sheet" data-plain={items.every(n => !n.art && !n.control)}>
         {/* The same line either way. It used to read "what the player can do"
             for somebody arriving from the welcome screen, on the grounds
             that nothing is new to them - but that traded the build number,
@@ -112,7 +112,7 @@ export function WhatsNew({ items, version }: { items: NewsItem[]; version: strin
         </div>
 
         <div className="nw-body" key={i}>
-          <p className="nw-p">{t(slide.body)}</p>
+          <p className="nw-p" data-list={t(slide.body).includes('\n')}>{t(slide.body)}</p>
 
           {slide.art === 'editmode' && (
             <EditModeSketch

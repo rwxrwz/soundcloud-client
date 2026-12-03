@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useUI } from '../store'
-import { sc, SCTrack, SCUser, SCPlaylist } from '../services/soundcloud'
+import { sc, SCTrack, SCUser, SCPlaylist, SCCollection } from '../services/soundcloud'
 import { TrackCard } from './TrackCard'
 import { SegmentedTabs } from './SegmentedTabs'
 import { useT } from '../i18n'
@@ -8,6 +8,13 @@ import { useT } from '../i18n'
 type SearchTab = 'all' | 'tracks' | 'artists' | 'albums' | 'playlists'
 type Results = { tracks: SCTrack[]; artists: SCUser[]; albums: SCPlaylist[]; playlists: SCPlaylist[] }
 const EMPTY: Results = { tracks: [], artists: [], albums: [], playlists: [] }
+
+/* Куда идти за следующей страницей, по типу результата. SoundCloud отдаёт
+   готовый next_href, и его достаточно - считать оффсеты самим не нужно.
+   Без этого вкладки показывали первые 30-40 находок и молчали о том, что
+   есть ещё: ни кнопки, ни намёка, человек думал что это всё. */
+type Kind = keyof Results
+type Next = Partial<Record<Kind, string | null>>
 
 // The search view for the main list: five tabs (all / tracks / artists / albums /
 // playlists). "All" pulls a few of each type in parallel; the other tabs pull a
@@ -19,7 +26,29 @@ export function SearchResults() {
   const onCtxPlaylist = (e: React.MouseEvent, pl: SCPlaylist) => { e.preventDefault(); e.stopPropagation(); setPlaylistMenu({ x: e.clientX, y: e.clientY, playlist: pl }) }
   const t = useT()
   const [res, setRes] = useState<Results>(EMPTY)
+  const [next, setNext] = useState<Next>({})
+  const [more, setMore] = useState<Kind | null>(null)   // какой тип догружается сейчас
   const [loading, setLoading] = useState(false)
+
+  /* Догрузить следующую страницу и дописать её в конец. Результаты у
+     SoundCloud иногда повторяются между страницами, поэтому дубли по id
+     отсеиваются - иначе в списке появляются одинаковые карточки, а у React
+     ещё и ключи сталкиваются. */
+  const loadMore = async (kind: Kind) => {
+    const href = next[kind]
+    if (!href || more) return
+    setMore(kind)
+    try {
+      const page = await sc.getNextPage<SCTrack & SCUser & SCPlaylist>(href)
+      setRes(r => {
+        const seen = new Set((r[kind] as { id: number }[]).map(x => x.id))
+        const add = (page.collection ?? []).filter(x => x && !seen.has(x.id))
+        return { ...r, [kind]: [...(r[kind] as unknown[]), ...add] } as Results
+      })
+      setNext(n => ({ ...n, [kind]: page.next_href ?? null }))
+    } catch { setNext(n => ({ ...n, [kind]: null })) }
+    finally { setMore(null) }
+  }
 
   useEffect(() => {
     const q = searchQuery.trim()
@@ -27,7 +56,7 @@ export function SearchResults() {
     let cancelled = false
     const timer = setTimeout(async () => {
       setLoading(true)
-      const empty = <T,>() => ({ collection: [] as T[] })
+      const empty = <T,>() => ({ collection: [] as T[], next_href: null })
       try {
         if (searchTab === 'all') {
           const [tr, ar, al, pl] = await Promise.all([
@@ -36,15 +65,15 @@ export function SearchResults() {
             sc.searchAlbums(q, 6).catch(empty<SCPlaylist>),
             sc.searchPlaylists(q, 6).catch(empty<SCPlaylist>),
           ])
-          if (!cancelled) setRes({ tracks: tr.collection, artists: ar.collection, albums: al.collection, playlists: pl.collection })
+          if (!cancelled) { setRes({ tracks: tr.collection, artists: ar.collection, albums: al.collection, playlists: pl.collection }); setNext({}) }
         } else if (searchTab === 'tracks') {
-          const r = await sc.searchTracks(q, 40); if (!cancelled) setRes({ ...EMPTY, tracks: r.collection })
+          const r = await sc.searchTracks(q, 40); if (!cancelled) { setRes({ ...EMPTY, tracks: r.collection }); setNext({ tracks: r.next_href }) }
         } else if (searchTab === 'artists') {
-          const r = await sc.searchUsers(q, 30); if (!cancelled) setRes({ ...EMPTY, artists: r.collection })
+          const r = await sc.searchUsers(q, 30); if (!cancelled) { setRes({ ...EMPTY, artists: r.collection }); setNext({ artists: r.next_href }) }
         } else if (searchTab === 'albums') {
-          const r = await sc.searchAlbums(q, 30).catch(empty<SCPlaylist>); if (!cancelled) setRes({ ...EMPTY, albums: r.collection })
+          const r = await sc.searchAlbums(q, 30).catch(empty<SCPlaylist>); if (!cancelled) { setRes({ ...EMPTY, albums: r.collection }); setNext({ albums: (r as SCCollection<SCPlaylist>).next_href }) }
         } else {
-          const r = await sc.searchPlaylists(q, 30); if (!cancelled) setRes({ ...EMPTY, playlists: r.collection })
+          const r = await sc.searchPlaylists(q, 30); if (!cancelled) { setRes({ ...EMPTY, playlists: r.collection }); setNext({ playlists: r.next_href }) }
         }
       } catch { if (!cancelled) setRes(EMPTY) }
       finally { if (!cancelled) setLoading(false) }
@@ -80,6 +109,7 @@ export function SearchResults() {
           {(searchTab === 'all' || searchTab === 'tracks') && res.tracks.length > 0 && (
             <Section title={t('tracksLabel')} onMore={searchTab === 'all' ? () => setSearchTab('tracks') : undefined} moreLabel={t('showAll')}>
               <div className="space-y-0.5">{res.tracks.map(tr => <TrackCard key={tr.id} track={tr} queue={res.tracks} />)}</div>
+              <More kind="tracks" next={next} busy={more} onClick={loadMore} label={t('showMore')} busyLabel={t('loading')} />
             </Section>
           )}
           {(searchTab === 'all' || searchTab === 'artists') && res.artists.length > 0 && (
@@ -87,21 +117,48 @@ export function SearchResults() {
               <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))' }}>
                 {res.artists.map(u => <ArtistCard key={u.id} user={u} onClick={() => setArtistPage(u)} onContext={onCtxArtist} label={t('followers')} />)}
               </div>
+              <More kind="artists" next={next} busy={more} onClick={loadMore} label={t('showMore')} busyLabel={t('loading')} />
             </Section>
           )}
           {(searchTab === 'all' || searchTab === 'albums') && res.albums.length > 0 && (
             <Section title={t('searchAlbums')} onMore={searchTab === 'all' ? () => setSearchTab('albums') : undefined} moreLabel={t('showAll')}>
               <PlGrid items={res.albums} onOpen={setSelectedAlbum} onContext={onCtxAlbum} kindLabel={t('albumWord')} tracksWord={t('tracksWord')} />
+              <More kind="albums" next={next} busy={more} onClick={loadMore} label={t('showMore')} busyLabel={t('loading')} />
             </Section>
           )}
           {(searchTab === 'all' || searchTab === 'playlists') && res.playlists.length > 0 && (
             <Section title={t('searchPlaylistsTab')} onMore={searchTab === 'all' ? () => setSearchTab('playlists') : undefined} moreLabel={t('showAll')}>
               <PlGrid items={res.playlists} onOpen={setSelectedPlaylist} onContext={onCtxPlaylist} kindLabel={t('playlistWord')} tracksWord={t('tracksWord')} />
+              <More kind="playlists" next={next} busy={more} onClick={loadMore} label={t('showMore')} busyLabel={t('loading')} />
             </Section>
           )}
         </div>
       )}
     </div>
+  )
+}
+
+/* Кнопка догрузки под списком. Рисуется только когда SoundCloud сказал, что
+   дальше что-то есть - пустая кнопка «показать ещё», которая ничего не
+   добавляет, хуже её отсутствия. */
+function More({ kind, next, busy, onClick, label, busyLabel }: {
+  kind: Kind
+  next: Next
+  busy: Kind | null
+  onClick: (k: Kind) => void
+  label: string
+  busyLabel: string
+}) {
+  if (!next[kind]) return null
+  const loading = busy === kind
+  return (
+    <button
+      onClick={() => onClick(kind)}
+      disabled={!!busy}
+      className="icon-btn w-full mt-3 py-2.5 rounded-xl text-[13px] font-medium transition-all disabled:opacity-50"
+      style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.65)' }}>
+      {loading ? busyLabel : label}
+    </button>
   )
 }
 

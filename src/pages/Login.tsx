@@ -54,6 +54,8 @@ declare global {
       restartApp: () => Promise<void>
       secureSetToken: (token: string) => Promise<boolean>
       secureGetToken: () => Promise<string>
+      /** Переполучает токен из живой веб-сессии. '' - не вышло. */
+      scRenewToken?: () => Promise<string>
       getAppVersion: () => Promise<string>
       getReleases: (force?: boolean) => Promise<Array<{ tag: string; name: string; body: string; date: string; url: string; prerelease: boolean }>>
       wallpapersDir: () => Promise<string>

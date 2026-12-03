@@ -170,6 +170,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Secure OAuth token storage (OS keychain via safeStorage)
   secureSetToken: (token: string) => ipcRenderer.invoke('secure-set-token', token),
   secureGetToken: () => ipcRenderer.invoke('secure-get-token') as Promise<string>,
+  scRenewToken: () => ipcRenderer.invoke('sc-renew-token') as Promise<string>,
 
   // App version + GitHub releases (update check)
   getAppVersion: () => ipcRenderer.invoke('get-app-version') as Promise<string>,

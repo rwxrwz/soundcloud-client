@@ -92,7 +92,13 @@ function broadcast(msg: unknown) {
   for (const client of wss.clients) send(client, msg)
 }
 
-export function startBridge(onCommand: (cmd: BridgeCommand) => void) {
+/* Lyrics for the playing track, same answer the Mini App gets (renderer's
+   catalogue lookups + aligned cache). Optional so the bridge still starts
+   without it; a local companion (the driftbar media popover) asks for it. */
+export type BridgeLyrics = { synced: { time: number; text: string }[] | null; plain: string | null; ai?: boolean }
+
+export function startBridge(onCommand: (cmd: BridgeCommand) => void,
+                            requestLyrics?: (trackId: number) => Promise<BridgeLyrics>) {
   if (wss) return
   // Where the companion reads it from. Best-effort: without the file the
   // companion simply cannot connect, which is the safe direction.
@@ -131,6 +137,11 @@ export function startBridge(onCommand: (cmd: BridgeCommand) => void) {
           const v = msg.value
           const value = (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string') ? v : undefined
           onCommand({ action: msg.action, value })
+        } else if (msg && msg.type === 'lyrics' && requestLyrics) {
+          const id = Number(msg.id) || 0
+          requestLyrics(Number(msg.trackId))
+            .then(got => send(ws, { type: 'lyrics-reply', id, trackId: Number(msg.trackId), ...got }))
+            .catch(() => send(ws, { type: 'lyrics-reply', id, trackId: Number(msg.trackId), synced: null, plain: null }))
         }
       } catch { /* ignore malformed message */ }
     })

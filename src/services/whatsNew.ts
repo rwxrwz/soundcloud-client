@@ -45,6 +45,10 @@ export interface NewsItem {
 /* Newest first. The version on an entry is the one it shipped in, not the
    one being built: that is what decides who has already seen it. */
 export const NEWS: NewsItem[] = [
+  /* Фиксовый релиз, и слайд один. Рассказывать не о чем - чинили то, что и
+     так болело у всех каждый день, - но промолчать нельзя: человек две
+     недели перезаходил в аккаунт руками и должен узнать, что больше не надо. */
+  { version: '2.0.1', name: 'nwFixName', body: 'nwFixBody' },
   { version: '2.0.0', name: 'nwEditName', body: 'nwEditBody', art: 'editmode', preview: 'editmode' },
   { version: '2.0.0', name: 'nwLyricsName', body: 'nwLyricsBody', control: 'lyrics' },
   /* Two switches on one slide. Neither has enough to say for a slide of

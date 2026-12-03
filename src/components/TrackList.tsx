@@ -709,7 +709,13 @@ function VirtualTrackRows({ scrollRef, tracks, showDate, className }: {
   showDate: boolean
   className: string
 }) {
-  const OVERSCAN = 8
+  /* Запас строк за краями экрана. Он же - буфер на случай, когда перерисовка
+     не поспевает за прокруткой: под нагрузкой (замечено, когда рядом лагала
+     игра) колесо успевает увести список дальше, чем React успевает
+     перерисовать, и на месте строк видна пустота, а картинка «сыплется».
+     Двадцать строк это примерно экран сверху и экран снизу - перерисовка
+     может отстать на целый экран и человек этого не увидит. */
+  const OVERSCAN = 20
   const PROBE = 20
   const probeRef = useRef<HTMLDivElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -740,10 +746,26 @@ function VirtualTrackRows({ scrollRef, tracks, showDate, className }: {
       const end = Math.min(tracks.length, Math.ceil((rel + sc.clientHeight) / rowH) + OVERSCAN)
       setRange(r => (r.start === start && r.end === end ? r : { start, end }))
     }
+    /* Колесо присылает события пачками, а каждое из них стоило двух
+       getBoundingClientRect - то есть принудительного пересчёта раскладки -
+       и перерисовки React. Под нагрузкой это складывалось в петлю: чем
+       тяжелее кадр, тем больше лишней работы мы на него добавляли. Теперь
+       пачка схлопывается в один замер на кадр: больше одного раза за кадр
+       пересчитывать всё равно нечего, экран не обновится чаще. */
+    let raf = 0
+    const onScroll = () => {
+      if (raf) return
+      raf = requestAnimationFrame(() => { raf = 0; update() })
+    }
+
     update()
-    sc.addEventListener('scroll', update, { passive: true })
-    window.addEventListener('resize', update)
-    return () => { sc.removeEventListener('scroll', update); window.removeEventListener('resize', update) }
+    sc.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll)
+    return () => {
+      if (raf) cancelAnimationFrame(raf)
+      sc.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+    }
   }, [scrollRef, rowH, tracks.length])
 
   if (!rowH) {

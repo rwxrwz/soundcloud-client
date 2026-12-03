@@ -119,11 +119,76 @@ class SoundCloudService {
     return h
   }
 
+  /* Когда истекает текущий токен, в миллисекундах эпохи. 0 - срок неизвестен.
+     Токен api-v2 это JWT, и срок записан в нём самом, так что спрашивать
+     некого: читаем payload и верим ему. Если формат когда-нибудь сменится и
+     разбор не удастся, возвращаем 0, и вся логика ниже просто выключается -
+     остаётся повтор по 401, который ни на какие сроки не опирается. */
+  private tokenExpiry(): number {
+    const t = this.oauthToken
+    if (!t) return 0
+    const parts = t.split('.')
+    if (parts.length !== 3) return 0
+    try {
+      const json = atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))
+      const exp = (JSON.parse(json) as { exp?: number }).exp
+      return typeof exp === 'number' && isFinite(exp) ? exp * 1000 : 0
+    } catch { return 0 }
+  }
+
+  /* Запас, за который до конца срока токен уже считается негодным.
+     Пять минут: больше любого разумного запроса и меньше любого осмысленного
+     сеанса прослушивания, так что обновление случается в тишине между
+     треками, а не посреди загрузки потока. */
+  private static readonly RENEW_AHEAD_MS = 5 * 60_000
+
+  private renewal: Promise<boolean> | null = null
+
+  /** Переполучить токен из веб-сессии. true - получили новый. */
+  private async renew(): Promise<boolean> {
+    if (this.renewal) return this.renewal
+    this.renewal = (async () => {
+      try {
+        const fresh = await window.electronAPI?.scRenewToken?.()
+        if (fresh && fresh !== this.oauthToken) { this.oauthToken = fresh; return true }
+        return false
+      } catch { return false }
+      finally { this.renewal = null }
+    })()
+    return this.renewal
+  }
+
+  /* Единственная точка выхода для всех запросов к api-v2, поэтому обновление
+     токена живёт здесь, а не у двадцати пяти вызывающих.
+     Две линии обороны. Первая - по часам: токен живёт ровно сутки, срок виден
+     локально, так что истечение можно не ждать, а предупредить. Вторая - по
+     ответу: SoundCloud может отозвать токен и раньше срока, и тогда единственный
+     признак это 401. Повтор ровно один: если и с новым токеном 401, дело не в
+     токене, и крутиться смысла нет. */
   private async get<T>(path: string, params: Record<string, unknown> = {}): Promise<T> {
-    return netGetJson<T>(`${API}${path}`, {
+    return this.guarded(() => netGetJson<T>(`${API}${path}`, {
       params: { client_id: this.clientId, ...params },
       headers: this.headers,
-    })
+    }))
+  }
+
+  /* Обёртка, которая и делает токен самообновляемым. Вынесена из get(),
+     потому что get() не единственная дверь наружу: getNextPage ходит по
+     готовому next_href мимо неё, и без этой обёртки догрузка страниц
+     продолжала бы падать по 401 ровно тогда, когда всё остальное уже
+     починилось. */
+  private async guarded<T>(send: () => Promise<T>): Promise<T> {
+    /* По часам, до запроса: срок записан в самом токене, так что истечение
+       можно не ловить ошибкой, а предупредить. */
+    const exp = this.tokenExpiry()
+    if (exp && Date.now() > exp - SoundCloudService.RENEW_AHEAD_MS) await this.renew()
+    try {
+      return await send()
+    } catch (e) {
+      if ((e as { response?: { status?: number } })?.response?.status !== 401) throw e
+      if (!await this.renew()) throw e
+      return await send()
+    }
   }
 
   async getMe(): Promise<SCUser> {
@@ -430,18 +495,20 @@ class SoundCloudService {
       return res?.url ? { url: res.url } : {}
     } catch (e) {
       const status = (e as { response?: { status?: number } })?.response?.status
-      /* An answer of "no" is not a failure to answer. 401/403/404 mean this
-         variant is not coming and retrying it is pointless, so it is simply
-         not a usable url. Everything else - a timeout, a 5xx, no response at
-         all - is the transient case.
-         Filing the definite ones under `transient` is what made the DRM
-         check below unreachable: a protected track usually also lists a
-         progressive variant that answers 403, so `failures` was never empty
-         and resolveStream threw NET before it ever looked for an encrypted
-         entry. The player then said "no answer from SoundCloud, try again"
-         about a track that was never going to play, and auto-skip, which
-         keys off DRM, never fired. */
-      if (status === 401 || status === 403 || status === 404) return {}
+      /* 401 это не про трек, а про нас: наш токен мёртв. Поднимаем отдельно,
+         потому что в общей корзине с 403/404 он доезжал до NO_STREAM, и плеер
+         уверенно писал «недоступен, геоблокировка или удалён» про совершенно
+         живую песню - ровно то, что люди и видели, когда SoundCloud начал
+         отзывать токены через сутки. */
+      if (status === 401) throw new Error('AUTH')
+      /* А вот 403 и 404 это настоящий ответ «нет» про сам вариант: он не
+         придёт, и повторять его бессмысленно. Записывать их в transient было
+         ошибкой - из-за неё проверка на DRM ниже становилась недостижимой:
+         у защищённого трека обычно есть ещё и progressive-вариант, который
+         отвечает 403, поэтому `failures` никогда не пустел и resolveStream
+         бросал NET, не дойдя до поиска зашифрованной дорожки. Автопропуск,
+         который смотрит на DRM, при этом не срабатывал никогда. */
+      if (status === 403 || status === 404) return {}
       return { transient: status ?? true }
     }
   }
@@ -455,12 +522,21 @@ class SoundCloudService {
     try {
       return await this.resolveStream(track)
     } catch (e) {
+      const why = (e as Error)?.message
+      /* Протухший токен. Сюда приходит от resolveTranscoding, и это
+         единственная ошибка потока, которую можно починить не трогая трек:
+         берём новый токен из веб-сессии и пробуем ещё раз. Паузы не нужно -
+         ждать нечего, прошлая попытка упёрлась не в лимит, а в права. */
+      if (why === 'AUTH') {
+        if (await this.renew()) return await this.resolveStream(track)
+        throw e
+      }
       /* One retry, and only for the failures a retry can fix. The pause
          is there for the rate limiter: skipping through a queue fires a
          burst of these, and coming straight back would just collect the
          same 429. DRM and a genuinely missing track are answers, not
          accidents, and are rethrown untouched. */
-      if ((e as Error)?.message !== 'NET') throw e
+      if (why !== 'NET') throw e
       await new Promise(r => setTimeout(r, 700))
       return await this.resolveStream(track)
     }
@@ -635,7 +711,7 @@ class SoundCloudService {
   async getNextPage<T>(nextHref: string): Promise<SCCollection<T>> {
     const sep = nextHref.includes('?') ? '&' : '?'
     const url = `${nextHref}${sep}client_id=${this.clientId}`
-    return netGetJson<SCCollection<T>>(url, { headers: this.headers })
+    return this.guarded(() => netGetJson<SCCollection<T>>(url, { headers: this.headers }))
   }
 
   formatArtwork(url: string | null, size: 't500x500' | 't200x200' | 't67x67' | 'large' = 't500x500'): string {

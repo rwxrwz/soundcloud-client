@@ -404,7 +404,12 @@ export function useAudio(analyserRef: React.MutableRefObject<AnalyserNode | null
          retry inside getStreamUrl, so by here the connection really is
          the problem - and telling somebody their song was removed when
          their wifi blinked is the wrong thing to say. */
-      const reason = err?.message === 'DRM'
+      /* Токен умер, и обновить его не вышло - значит кончилась сама сессия.
+         Единственная ошибка в этом списке, которую человек может починить
+         сам, поэтому она и говорит, что именно сделать. */
+      const reason = err?.message === 'AUTH'
+        ? translate('errAuth')
+        : err?.message === 'DRM'
         ? translate('errDrm')
         : err?.message === 'NO_STREAM'
           ? translate('errNoStream')

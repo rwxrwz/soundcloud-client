@@ -60,7 +60,11 @@ export function NowPlaying() {
 
   // Dominant color â€” sample 32Ã-32, average top-20% most vivid pixels
   useEffect(() => {
-    if (!artwork) { setBgColor('#080808'); setArtColor([80, 80, 80]); setArtRgb([80, 80, 80]); return }
+    /* Нейтральный цвет. Он же - то, чем заканчивается любой неудачный путь
+       ниже: оставить прежний нельзя, потому что прежний принадлежит прошлому
+       треку, и свечение от него поверх новой обложки выглядит поломкой. */
+    const neutral = () => { setBgColor('#080808'); setArtColor([80, 80, 80]); setArtRgb([80, 80, 80]) }
+    if (!artwork) { neutral(); return }
     const img = new Image()
     img.crossOrigin = 'anonymous'
     // Remote artwork would taint the canvas the accent colour is sampled from;
@@ -91,11 +95,16 @@ export function NowPlaying() {
         setArtColor([avgR, avgG, avgB])
         setArtRgb([avgR, avgG, avgB])
         setBgColor(`rgb(${avgR},${avgG},${avgB})`)
-      } catch {}
+      } catch { neutral() }
     }
+    /* Обложка может и не загрузиться - CDN моргнул, сеть пропала. Без этого
+       обработчика цвет в таком случае не выставлял никто, и на новом треке
+       оставалось свечение от предыдущего: зелёное поверх тёмно-красной
+       обложки, и так до следующего переключения. */
+    img.onerror = () => neutral()
     // A cover that is still downloading when the track changes must not fire
     // later and repaint the accent with the previous artwork.
-    return () => { img.onload = null }
+    return () => { img.onload = null; img.onerror = null }
   }, [artwork])
 
   // Beat-reactive glow behind artwork

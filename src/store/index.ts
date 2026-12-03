@@ -1155,6 +1155,16 @@ export const useSettings = create<SettingsState>()(
           try { raw = localStorage.getItem('sc-settings') } catch { /* no storage */ }
           if (settingsPredateFirstRun(raw)) state.seenWelcome = true
         }
+        /* Бета-тестеры 2.0 не увидели бы «что нового» на релизе.
+           cmpVersion отрезает суффикс версии, поэтому 2.0.0-beta и 2.0.0 для
+           него равны, и список изменений считается уже показанным. Сбрасываем
+           метку на последнюю стабильную до беты - тогда человек увидит ровно
+           то, что пропустил. Условие узкое и само себя изживает: после первого
+           запуска метка станет 2.0.0 и сюда больше не попадёт. */
+        if (state && typeof state.lastSeenVersion === 'string'
+            && /-(beta|alpha|rc)/i.test(state.lastSeenVersion)) {
+          state.lastSeenVersion = '1.3.8'
+        }
         // Ensure eq array exists with 5 bands (older persisted state)
         if (state && (!Array.isArray(state.eq) || state.eq.length !== 5)) {
           state.eq = [0, 0, 0, 0, 0]

@@ -676,6 +676,99 @@ function readSecret(bin: string, b64: string): string {
 ipcMain.handle('secure-set-token', (event, token: string) =>
   isTrustedSender(event) ? writeSecret(tokenFile(), tokenFileFallback(), token) : false)
 
+/* Переполучение токена SoundCloud.
+ *
+ * Почему это вообще нужно. Токен api-v2 - это JWT со сроком жизни ровно
+ * 24 часа (замерено: iat и exp в самом токене расходятся на 86400 секунд).
+ * Раньше он был бессрочным, и плеер читал его из связки ключей один раз
+ * при старте и держал до перезапуска. С конца ноября 2026 SoundCloud эту
+ * бессрочность убрал, и копия в связке протухает за сутки: треки перестают
+ * играть, списки приходят пустыми, лечится только перезаходом в аккаунт.
+ *
+ * Чинить обменом refresh-токена нельзя - его у нас нет: токен не выдан нам
+ * по OAuth, а взят из веб-сессии при входе. Зато сама сессия живёт долго
+ * (кука oauth_token выписана на год), и веб-клиент SoundCloud по ней
+ * выписывает себе новый токен сам - запросом POST на
+ * api-auth.soundcloud.com/connect/session, он виден в сетевой активности
+ * страницы. Нам не нужно повторять этот запрос руками и угадывать его тело:
+ * достаточно дать странице загрузиться в уже живущем скрытом окне scProxy
+ * и перечитать куку, которую она обновит.
+ *
+ * Отдаёт новый токен или '' - если кука не изменилась или сессия умерла. */
+const SC_COOKIE_URL = 'https://soundcloud.com'
+
+async function readScCookie(win: BrowserWindow): Promise<string> {
+  try {
+    const all = await win.webContents.session.cookies.get({ name: 'oauth_token', url: SC_COOKIE_URL })
+    const v = all[0]?.value ?? ''
+    return v ? decodeURIComponent(v) : ''
+  } catch { return '' }
+}
+
+/* Одна попытка на всех: несколько запросов, упавших по 401 разом, не должны
+   гонять страницу по кругу - это и лишняя работа, и лишний повод для
+   DataDome присмотреться. */
+let renewing: Promise<string> | null = null
+
+async function renewScToken(): Promise<string> {
+  if (renewing) return renewing
+  renewing = (async () => {
+    try {
+      const win = await ensureScProxy()
+
+      /* Сравниваем с тем, что лежит у НАС, а не с кукой до перезагрузки.
+         Кука запросто бывает свежее нашей копии - её мог обновить любой
+         прошлый заход на страницу. Сравнение «кука до» против «кука после»
+         в этом случае не покажет разницы, и совершенно рабочий токен был бы
+         объявлен неполученным. */
+      const stored = readSecret(tokenFile(), tokenFileFallback())
+
+      const take = async (): Promise<string> => {
+        const c = await readScCookie(win)
+        return c && c !== stored ? c : ''
+      }
+
+      // Вдруг годный уже лежит - тогда и страницу трогать незачем.
+      const ready = await take()
+      if (ready) {
+        writeSecret(tokenFile(), tokenFileFallback(), ready)
+        console.log('[sc-auth] в сессии уже был свежий токен')
+        return ready
+      }
+
+      /* Перезагрузка, а не просто чтение куки: если токен истёк, обновит его
+         именно загрузка страницы - её скрипты и дёргают connect/session.
+         Замерено: на живом токене кука не меняется, на истёкшем меняется
+         сразу, и новый срок ровно на сутки вперёд. */
+      try { await win.loadURL('https://soundcloud.com/discover') } catch { /* офлайн */ }
+
+      /* Кука появляется не в момент готовности документа, а когда страница
+         доходит до своего первого запроса к api-v2. Отсюда опрос, а не
+         единичное чтение сразу после загрузки. */
+      for (let i = 0; i < 20; i++) {
+        await new Promise(r => setTimeout(r, 500))
+        const fresh = await take()
+        if (fresh) {
+          writeSecret(tokenFile(), tokenFileFallback(), fresh)
+          console.log('[sc-auth] токен обновлён из веб-сессии')
+          return fresh
+        }
+      }
+      console.warn('[sc-auth] веб-сессия не выдала новый токен')
+      return ''
+    } catch (e) {
+      console.error('[sc-auth] обновление не удалось:', e instanceof Error ? e.message : e)
+      return ''
+    } finally {
+      renewing = null
+    }
+  })()
+  return renewing
+}
+
+ipcMain.handle('sc-renew-token', (event) =>
+  isTrustedSender(event) ? renewScToken() : '')
+
 ipcMain.handle('secure-get-token', (event) =>
   isTrustedSender(event) ? readSecret(tokenFile(), tokenFileFallback()) : '')
 
@@ -1642,7 +1735,7 @@ app.whenReady().then(() => {
   // Companion overlay bridge: relay WS commands to the main renderer's player.
   startBridge((cmd) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('bridge:command', cmd)
-  })
+  }, requestLyrics)
 
   remoteCfg = loadRemoteConfig()
   remoteConfigure(remoteCfg, readSecret(remoteTokenBin(), remoteTokenB64()))

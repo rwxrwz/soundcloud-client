@@ -30,6 +30,10 @@ CHANGELOG.md
 
 # Installed AppImage (built artifact kept in-repo for the launcher)
 /SoundCloud.AppImage
+# Собранные артефакты, если их скопировали в корень руками. Без этой строки
+# один `git add -A` затаскивает в историю 136 МБ, и вычистить их уже нечем.
+/SoundCloud.*.AppImage
+/SoundCloud*.exe
 
 # Reference material and bake recipes: 23MB of sketches, screenshots and
 # third-party video that has no business in a public history. The morph

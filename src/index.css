@@ -1152,6 +1152,14 @@ img { transition: opacity 0.3s ease; }
      and the furniture around it stays where your eye left it. */
   height: min(620px, calc(100vh - 80px));
   overflow: hidden;
+}
+/* Колода, в которой ни на одном слайде нет ни рисунка, ни живого контрола.
+   Фиксированная высота выше нужна, чтобы слайды не прыгали друг относительно
+   друга - но прыгать не с чем, когда слайд один и в нём только абзац. Без
+   этого короткий текст висел посреди пустого окна в шестьсот пикселей, и это
+   читалось как недогруженная страница. */
+.nw-sheet[data-plain='true'] {
+  height: auto; max-height: calc(100vh - 80px);
   /* Scrolls, but without saying so. The card floats on glass with nothing
      behind it to anchor a bar against, so the bar read as a scratch down
      the middle of the screen. Same treatment as the lyrics scroller. */
@@ -1202,6 +1210,11 @@ img { transition: opacity 0.3s ease; }
 /* Pinned against a body that can scroll under them. */
 .nw-ver, .nw-strip-win, .nw-sheet > .wc-foot { flex: none; }
 .nw-p { font-size: 13px; color: rgba(255, 255, 255, 0.5); max-width: 400px; line-height: 1.45; }
+/* Слайд-перечень: несколько коротких пунктов вместо абзаца. Переносы в
+   строке значимы, а сами пункты выключены влево - читать список, у которого
+   каждая строка центрирована, невозможно. Сам блок при этом остаётся по
+   центру листа. */
+.nw-p[data-list='true'] { white-space: pre-line; text-align: left; line-height: 1.75; }
 /* Controls lifted out of settings keep their own widths, so they get a
    column rather than the slide's centre line. */
 .nw-ctl { margin-top: 18px; width: 100%; max-width: 360px; text-align: left; }

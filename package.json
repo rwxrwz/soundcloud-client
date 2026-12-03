@@ -1,6 +1,6 @@
 {
   "name": "soundcloud-player",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "SoundCloud Desktop Player",
   "main": "out/main/main.js",
   "scripts": {
@@ -67,6 +67,7 @@
           ]
         }
       ],
+      "artifactName": "${productName}.${version}.${ext}",
       "icon": "buildResources/icon_rounded.ico",
       "files": [
         "out/**/*",
