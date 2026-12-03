@@ -8,7 +8,7 @@
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-0078D6)
-![Version](https://img.shields.io/badge/Version-2.0.0-ff5500)
+![Version](https://img.shields.io/badge/Version-2.0.1-ff5500)
 
 **English** · [Русский](#-soundcloud-desktop-player-ru)
 
